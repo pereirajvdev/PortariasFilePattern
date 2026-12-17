@@ -57,11 +57,18 @@ EXTERNAL_TOOL_TIMEOUT = 180  # segundos
 _RE_HEADER = re.compile(
     r"\bPORTARIA\s*"
     r"(?:N\s*\.?\s*[\u00ba\u00b0\u02dao]?\s*\.?)?"  # "N", "N.", "Nº", "N°", "No", "N.º"
-    r"\s*(\d{1,6})\s*/\s*(\d{4})\b",
+    r"\s*(\d{1,6})\s*/\s*(\d{2}|\d{4})\b",
+    re.IGNORECASE,
+)
+_RE_FILENAME_ID = re.compile(
+    r"\bPORTAR(?:IA|AI)\s*"
+    r"(?:N\s*\.?\s*[\u00ba\u00b0\u02dao]?\s*\.?)?"
+    r"\s*(\d{1,6})\s*[_./-]\s*(\d{2}|\d{4})(?!\d)",
     re.IGNORECASE,
 )
 
-_RE_RESOLVE = re.compile(r"\bRESOLVE\s*:", re.IGNORECASE)
+# Alguns documentos antigos têm erro de digitação no marcador ("RESMLVE:").
+_RE_RESOLVE = re.compile(r"\bRES[OM0]LVE\s*:", re.IGNORECASE)
 _RE_END = re.compile(r"\bDado\s+e\s+passado\b", re.IGNORECASE)
 
 _RE_INVISIBLE = re.compile(r"[\u200b\u200c\u200d\u2060\ufeff\u00ad]")
@@ -122,7 +129,26 @@ def extract_identification(text: str) -> Tuple[int, int]:
     match = _RE_HEADER.search(text[:HEADER_SEARCH_LIMIT])
     if not match:
         raise DocumentError("número/ano da portaria não identificados no cabeçalho")
-    return int(match.group(1)), int(match.group(2))
+    numero = int(match.group(1))
+    ano_texto = match.group(2)
+    ano = int(ano_texto)
+    if len(ano_texto) == 2:
+        # Portarias antigas usam ano abreviado (ex.: 041/96).
+        ano += 1900 if ano >= 50 else 2000
+    return numero, ano
+
+
+def extract_filename_identification(filename: str) -> Optional[Tuple[int, int]]:
+    """Lê número/ano do nome arquivado, que é mais confiável em alguns .DOC antigos."""
+    match = _RE_FILENAME_ID.search(filename)
+    if not match:
+        return None
+    numero = int(match.group(1))
+    ano_texto = match.group(2)
+    ano = int(ano_texto)
+    if len(ano_texto) == 2:
+        ano += 1900 if ano >= 50 else 2000
+    return numero, ano
 
 
 def extract_act_text(text: str) -> str:
@@ -276,10 +302,8 @@ class LegacyDocExtractor:
                 ConfirmConversions=False,
                 ReadOnly=True,
                 AddToRecentFiles=False,
-                # Senha fictícia: evita que um arquivo protegido abra um diálogo
-                # e trave o processamento (será apenas um erro para aquele arquivo).
-                PasswordDocument="x",
                 NoEncodingDialog=True,
+                OpenAndRepair=True,
             )
             return doc.Content.Text
         except Exception:
@@ -406,7 +430,13 @@ def process_document(path: Path, legacy: LegacyDocExtractor) -> Portaria:
     text = normalize_text(extract_text(path, legacy))
     if not text:
         raise DocumentError("documento vazio ou sem texto extraível")
-    return parse_portaria(text)
+    # Muitos arquivos de 1996 têm cabeçalho danificado/extraído fora de ordem;
+    # o nome arquivado preserva corretamente a identificação nesses casos.
+    identificacao = extract_filename_identification(path.name)
+    if identificacao is None:
+        identificacao = extract_identification(text)
+    numero, ano = identificacao
+    return Portaria(numero=numero, ano=ano, texto=extract_act_text(text))
 
 
 # --------------------------------------------------------------------------- #
@@ -440,23 +470,23 @@ def process_folder(folder: Path, legacy: LegacyDocExtractor
             portaria = process_document(path, legacy)
         except DocumentError as exc:
             report.errors.append((path.name, str(exc)))
-            print(f"[ERRO] {path.name}: {exc}")
+            print(f"[ERRO] {path.name}: {exc}", flush=True)
             continue
         except Exception as exc:  # nunca interrompe os demais documentos
             reason = f"erro inesperado ({type(exc).__name__}: {exc})"
             report.errors.append((path.name, reason))
-            print(f"[ERRO] {path.name}: {reason}")
+            print(f"[ERRO] {path.name}: {reason}", flush=True)
             continue
 
         key = (portaria.ano, portaria.numero)
         if key in entries:
             kept = entries[key][0]
             report.duplicates.append((portaria.chave, kept, path.name))
-            print(f"[DUP]  {path.name}: chave {portaria.chave} já extraída de '{kept}'")
+            print(f"[DUP]  {path.name}: chave {portaria.chave} já extraída de '{kept}'", flush=True)
             continue
 
         entries[key] = (path.name, portaria.texto)
-        print(f"[OK]   {path.name} -> {portaria.chave}")
+        print(f"[OK]   {path.name} -> {portaria.chave}", flush=True)
 
     return entries, report
 
