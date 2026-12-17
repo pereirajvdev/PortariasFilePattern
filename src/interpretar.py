@@ -902,6 +902,31 @@ SIGLAS_CADASTRADAS = {
 SIGLAS_IGNORADAS = {"CARGO", "SERVICO", "MATR", "NOME", "PERIODO", "GOZO",
                     "SECRETARIA", "SENHOR", "SENHORES", "SEGUINTE", "SEMANA"}
 
+# Nomes padronizados para a saída. A chave também aceita abreviações usuais
+# encontradas nos textos das portarias.
+SIGLAS_POR_NOME = {
+    "departamento municipal de transporte e transito": "DMTT",
+    "procuradoria geral do municipio": "PGM",
+    "secretaria de controle interno": "SEMCI", "secretaria municipal de controle interno": "SEMCI",
+    "secretaria de governo": "SEGOV", "secretaria municipal de governo": "SEGOV",
+    "secretaria de administracao e recursos humanos": "SARH",
+    "secretaria municipal de administracao e recursos humanos": "SARH",
+    "secretaria de educacao": "SEDUC", "secretaria municipal de educacao": "SEDUC",
+    "secretaria da educacao": "SEDUC", "secretaria municipal da educacao": "SEDUC",
+    "secretaria de esportes lazer turismo e cultura": "SELTC",
+    "secretaria de esporte lazer turismo e cultura": "SELTC",
+    "secretaria de esportes turismo lazer e cultura": "SELTC",
+    "secretaria de financas": "SEFIN", "secretaria municipal de financas": "SEFIN",
+    "secretaria de planejamento e coordenacao": "SEPLAN",
+    "secretaria municipal de planejamento e coordenacao": "SEPLAN",
+    "secretaria do desenvolvimento sustentado": "SEDES",
+    "secretaria de desenvolvimento sustentado": "SEDES",
+    "secretaria do meio rural": "SEMEAR", "secretaria de meio rural": "SEMEAR",
+    "secretaria da saude": "SEMS", "secretaria de saude": "SEMS",
+    "camara": "Câmara Municipal",
+    "fundo de previdencia": "Fundo de Previdência",
+}
+
 # Denominacoes oficiais de orgaos que nao sao "Secretaria ..." (regex, nome canonico|None)
 ORGAOS: List[Tuple[str, Optional[str]]] = [
     (r"Procuradoria\s+Geral\s+do\s+Munic[ií]pio", "Procuradoria Geral do Município"),
@@ -977,10 +1002,19 @@ class Cadastro:
 
     @staticmethod
     def chave_nome(nome: str) -> str:
-        return re.sub(r"\s+", " ", dobrar(nome).replace(" municipal", "")).strip(" .,")
+        nome = dobrar(nome).replace(" municipal", "")
+        nome = re.sub(r"[^a-z0-9]+", " ", nome)
+        return re.sub(r"\s+", " ", nome).strip()
 
     def sigla_do_nome(self, nome: Optional[str]) -> Optional[str]:
-        return self.nome_sigla.get(self.chave_nome(nome)) if nome else None
+        if not nome:
+            return None
+        chave = self.chave_nome(nome)
+        if chave.startswith("camara municipal") or chave.startswith("camara "):
+            return "Câmara Municipal"
+        if chave.startswith("fundo de previdencia"):
+            return "Fundo de Previdência"
+        return SIGLAS_POR_NOME.get(chave) or self.nome_sigla.get(chave)
 
 
 def _parece_sigla(tok: str, conhecidas: Set[str]) -> bool:
