@@ -10,6 +10,7 @@ própria pasta informada.
 
 Uso:
     python src/main.py "caminho/da/pasta"
+    python src/main.py "caminho/da/pasta" --renomear
 
 Dependências:
     pip install python-docx            # leitura de .docx (versão >= 1.0)
@@ -549,6 +550,265 @@ def print_report(report: Report, success: int, output: Path, write_error: Option
 
 
 # --------------------------------------------------------------------------- #
+# Modo --renomear
+# --------------------------------------------------------------------------- #
+
+INTERPRETED_FILENAME = "Interpretado.JSON"
+MAX_FILENAME_LENGTH = 255
+LOWERCASE_NAME_WORDS = frozenset({"de", "do", "da", "dos", "das"})
+ROMAN_NUMERALS = frozenset({"II", "III", "IV"})
+_RE_INVALID_FILENAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f\x7f]')
+_RE_INTERPRETED_KEY = re.compile(r"^\s*(\d{1,6})\s*-\s*(\d{4})\s*$")
+_RE_RENAMED_STEM = re.compile(r"^(\d{1,6})-(\d{4})(?: - .*)?$", re.DOTALL)
+
+
+class RenameSetupError(Exception):
+    """Não é possível iniciar o --renomear (Interpretado.JSON ausente ou inválido)."""
+
+
+@dataclass
+class RenameResult:
+    original: str
+    new: Optional[str]
+    status: str
+    detail: str = ""
+
+
+def _capitalize_word(lower_word: str) -> str:
+    result: List[str] = []
+    capitalize_next = True
+    for ch in lower_word:
+        if capitalize_next and ch.isalpha():
+            result.append(ch.upper())
+            capitalize_next = False
+        else:
+            result.append(ch)
+            if ch in "-’'":
+                capitalize_next = True
+            elif ch.isalnum():
+                capitalize_next = False
+    return "".join(result)
+
+
+def clean_filename_part(text: str) -> str:
+    text = text.replace("*", "")
+    text = _RE_INVALID_FILENAME_CHARS.sub("-", text)
+    return " ".join(text.split())
+
+
+def format_person_name(raw: str) -> str:
+    words = " ".join(raw.replace("*", "").split()).split(" ")
+    formatted: List[str] = []
+    for index, word in enumerate(words):
+        lower = word.lower()
+        if index > 0 and lower in LOWERCASE_NAME_WORDS:
+            formatted.append(lower)
+        elif word.upper() in ROMAN_NUMERALS:
+            formatted.append(word.upper())
+        else:
+            formatted.append(_capitalize_word(lower))
+    return clean_filename_part(" ".join(formatted))
+
+
+def _as_text_list(value) -> List[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, (list, tuple)):
+        return [item for item in value if isinstance(item, str)]
+    return []
+
+
+def build_new_filename(numero: int, ano: int, entry: dict, suffix: str) -> str:
+    parts: List[str] = [f"{numero}-{ano}"]
+    categoria = entry.get("categoria")
+    categoria = clean_filename_part(categoria) if isinstance(categoria, str) else ""
+    servidores = [n for n in (format_person_name(s) for s in _as_text_list(entry.get("servidor"))) if n]
+    secretarias = [s for s in (clean_filename_part(s) for s in _as_text_list(entry.get("secretarias"))) if s]
+    if categoria:
+        parts.append(categoria)
+    if servidores:
+        parts.append(", ".join(servidores))
+    if secretarias:
+        parts.append(", ".join(secretarias))
+    return " - ".join(parts).rstrip(" .") + suffix
+
+
+def _filename_too_long(name: str) -> bool:
+    if len(name) > MAX_FILENAME_LENGTH:
+        return True
+    return os.name != "nt" and len(os.fsencode(name)) > MAX_FILENAME_LENGTH
+
+
+def find_interpreted_file(folder: Path) -> Optional[Path]:
+    exact = folder / INTERPRETED_FILENAME
+    if exact.is_file():
+        return exact
+    for item in folder.iterdir():
+        if item.is_file() and item.name.lower() == INTERPRETED_FILENAME.lower():
+            return item
+    return None
+
+
+def load_interpreted(path: Path):
+    try:
+        with open(path, "r", encoding="utf-8-sig") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError) as exc:
+        raise RenameSetupError(f"não foi possível ler '{path.name}': {exc}") from exc
+    if not isinstance(data, dict):
+        raise RenameSetupError(f"'{path.name}' não contém um objeto JSON no nível principal")
+    index: Dict[Tuple[int, int], object] = {}
+    ambiguous = set()
+    invalid_keys: List[str] = []
+    for key, entry in data.items():
+        match = _RE_INTERPRETED_KEY.match(str(key))
+        if not match:
+            invalid_keys.append(str(key))
+            continue
+        ident = (int(match.group(1)), int(match.group(2)))
+        if ident in index:
+            ambiguous.add(ident)
+            continue
+        index[ident] = entry
+    return index, ambiguous, invalid_keys
+
+
+def identify_for_rename(path: Path, legacy: LegacyDocExtractor) -> Tuple[int, int]:
+    identificacao = extract_filename_identification(path.name)
+    if identificacao is not None:
+        return identificacao
+    match = _RE_RENAMED_STEM.match(path.stem)
+    if match:
+        return int(match.group(1)), int(match.group(2))
+    text = normalize_text(extract_text(path, legacy))
+    if not text:
+        raise DocumentError("documento vazio ou sem texto extraível")
+    return extract_identification(text)
+
+
+def _destination_taken(source: Path, destination: Path, taken_lower: set) -> bool:
+    if destination.name.lower() in taken_lower:
+        return True
+    if os.path.lexists(destination):
+        try:
+            return not os.path.samefile(source, destination)
+        except OSError:
+            return True
+    return False
+
+
+def rename_one(path: Path, ident: Optional[Tuple[int, int]], error: Optional[str],
+               index: dict, ambiguous: set, taken_lower: set) -> RenameResult:
+    original = path.name
+    if ident is None:
+        return RenameResult(original, None, "IGNORADO",
+                            f"número/ano não identificados com segurança: {error}")
+    numero, ano = ident
+    chave = f"{numero}-{ano}"
+    if ident in ambiguous:
+        return RenameResult(original, None, "IGNORADO",
+                            f"mais de uma entrada para '{chave}' em {INTERPRETED_FILENAME}")
+    entry = index.get(ident)
+    if entry is None:
+        return RenameResult(original, None, "IGNORADO",
+                            f"nenhuma entrada '{chave}' em {INTERPRETED_FILENAME}")
+    if not isinstance(entry, dict):
+        return RenameResult(original, None, "IGNORADO",
+                            f"entrada '{chave}' em {INTERPRETED_FILENAME} tem formato inválido")
+    new_name = build_new_filename(numero, ano, entry, path.suffix)
+    if _filename_too_long(new_name):
+        return RenameResult(original, new_name, "IGNORADO",
+                            f"nome de destino excede o limite de {MAX_FILENAME_LENGTH} caracteres "
+                            f"({len(new_name)}); nada foi omitido nem truncado")
+    if new_name == original:
+        return RenameResult(original, new_name, "JA_CORRETO", "o arquivo já possui o nome esperado")
+    destination = path.with_name(new_name)
+    own = original.lower()
+    taken_lower.discard(own)
+    if _destination_taken(path, destination, taken_lower):
+        taken_lower.add(own)
+        return RenameResult(original, new_name, "IGNORADO",
+                            "já existe um arquivo com o nome de destino (não sobrescrito)")
+    try:
+        os.rename(path, destination)
+    except OSError as exc:
+        taken_lower.add(own)
+        return RenameResult(original, new_name, "ERRO", f"{type(exc).__name__}: {exc}")
+    taken_lower.add(new_name.lower())
+    return RenameResult(original, new_name, "RENOMEADO")
+
+
+def print_rename_report(results: List[RenameResult], report: Report,
+                        invalid_keys: List[str], interpreted: Path) -> None:
+    line = "=" * 64
+    count = lambda s: sum(1 for r in results if r.status == s)  # noqa: E731
+    print(f"\n{line}\nRESUMO DA RENOMEAÇÃO\n{line}")
+    print(f"Documentos encontrados ........ {report.total}")
+    print(f"Renomeados .................... {count('RENOMEADO')}")
+    print(f"Já com o nome correto ......... {count('JA_CORRETO')}")
+    print(f"Não renomeados (ignorados) .... {count('IGNORADO')}")
+    print(f"Com erro ao renomear .......... {count('ERRO')}")
+    ignored = [r for r in results if r.status in ("IGNORADO", "ERRO")]
+    if ignored:
+        print("\nArquivos não renomeados:")
+        for r in ignored:
+            print(f"  - {r.original}: {r.detail}")
+    if invalid_keys:
+        print(f"\nChaves de {interpreted.name} com formato inesperado (ignoradas): "
+              + ", ".join(invalid_keys))
+    if report.ignored:
+        print("\nArquivos temporários ignorados: " + ", ".join(report.ignored))
+
+
+def run_rename(folder: Path) -> int:
+    interpreted_file = find_interpreted_file(folder)
+    if interpreted_file is None:
+        print(f"Erro: '{INTERPRETED_FILENAME}' não encontrado em '{folder}'.", file=sys.stderr)
+        return 1
+    try:
+        index, ambiguous, invalid_keys = load_interpreted(interpreted_file)
+    except RenameSetupError as exc:
+        print(f"Erro: {exc}", file=sys.stderr)
+        return 1
+    report = Report()
+    documents = list_documents(folder, report)
+    report.total = len(documents)
+    identified: List[Tuple[Path, Optional[Tuple[int, int]], Optional[str]]] = []
+    legacy = LegacyDocExtractor()
+    try:
+        for path in documents:
+            try:
+                identified.append((path, identify_for_rename(path, legacy), None))
+            except DocumentError as exc:
+                identified.append((path, None, str(exc)))
+            except Exception as exc:
+                identified.append((path, None, f"erro inesperado ({type(exc).__name__}: {exc})"))
+    finally:
+        legacy.close()
+    try:
+        taken_lower = {item.name.lower() for item in folder.iterdir()}
+    except OSError as exc:
+        print(f"Erro ao listar a pasta '{folder}': {exc}", file=sys.stderr)
+        return 1
+    results: List[RenameResult] = []
+    for path, ident, error in identified:
+        result = rename_one(path, ident, error, index, ambiguous, taken_lower)
+        results.append(result)
+        if result.status == "RENOMEADO":
+            print(f"[RENOMEADO] {result.original} -> {result.new}", flush=True)
+        elif result.status == "JA_CORRETO":
+            print(f"[JA OK]     {result.original}", flush=True)
+        else:
+            tag = "[ERRO]     " if result.status == "ERRO" else "[IGNORADO] "
+            target = f" (destino: {result.new})" if result.new else ""
+            print(f"{tag}{result.original}{target}: {result.detail}", flush=True)
+    print_rename_report(results, report, invalid_keys, interpreted_file)
+    return 2 if any(r.status == "ERRO" for r in results) else 0
+
+
+# --------------------------------------------------------------------------- #
 # Programa principal
 # --------------------------------------------------------------------------- #
 
@@ -567,6 +827,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         description="Extrai número, ano e texto de portarias (.doc/.docx) para Resultado.JSON."
     )
     parser.add_argument("folder", help="pasta que contém os documentos .doc e .docx")
+    parser.add_argument(
+        "--renomear", action="store_true",
+        help="renomeia os documentos com base no Interpretado.JSON da pasta "
+             "(não executa a interpretação das portarias)",
+    )
     args = parser.parse_args(argv)
 
     # strip('"') evita o problema do Windows com "C:\\pasta\\" (a barra escapa a aspa final).
@@ -574,6 +839,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     if not folder.is_dir():
         print(f"Erro: a pasta '{folder}' não existe ou não é um diretório.", file=sys.stderr)
         return 1
+
+    if args.renomear:
+        return run_rename(folder)
 
     legacy = LegacyDocExtractor()
     try:
