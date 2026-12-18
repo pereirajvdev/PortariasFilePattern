@@ -457,10 +457,11 @@ def list_documents(folder: Path, report: Report) -> List[Path]:
 
 
 def process_folder(folder: Path, legacy: LegacyDocExtractor
-                   ) -> Tuple[Dict[Tuple[int, int], Tuple[str, str]], Report]:
+                   ) -> Tuple[Dict[str, Tuple[str, str]], Report]:
     """Processa todos os documentos. Retorna {(ano, numero): (arquivo, texto)} e o relatório."""
     report = Report()
-    entries: Dict[Tuple[int, int], Tuple[str, str]] = {}
+    entries: Dict[str, Tuple[str, str]] = {}
+    seen: Dict[Tuple[int, int], str] = {}
 
     documents = list_documents(folder, report)
     report.total = len(documents)
@@ -479,22 +480,28 @@ def process_folder(folder: Path, legacy: LegacyDocExtractor
             continue
 
         key = (portaria.ano, portaria.numero)
-        if key in entries:
-            kept = entries[key][0]
+        output_key = portaria.chave
+        if key in seen:
+            kept = seen[key]
             report.duplicates.append((portaria.chave, kept, path.name))
             print(f"[DUP]  {path.name}: chave {portaria.chave} já extraída de '{kept}'", flush=True)
-            continue
+            output_key = f"{portaria.chave}-duplicada"
+            duplicate_index = 2
+            while output_key in entries:
+                output_key = f"{portaria.chave}-duplicada-{duplicate_index}"
+                duplicate_index += 1
+        else:
+            seen[key] = path.name
 
-        entries[key] = (path.name, portaria.texto)
-        print(f"[OK]   {path.name} -> {portaria.chave}", flush=True)
+        entries[output_key] = (path.name, portaria.texto)
+        print(f"[OK]   {path.name} -> {output_key}", flush=True)
 
     return entries, report
 
 
-def build_output(entries: Dict[Tuple[int, int], Tuple[str, str]]) -> Dict[str, str]:
+def build_output(entries: Dict[str, Tuple[str, str]]) -> Dict[str, str]:
     """Monta o dicionário final 'numero-ano' -> texto, ordenado por ano e número."""
-    return {f"{numero}-{ano}": texto
-            for (ano, numero), (_, texto) in sorted(entries.items())}
+    return {key: texto for key, (_, texto) in entries.items()}
 
 
 def write_json(data: Dict[str, str], destination: Path) -> None:
