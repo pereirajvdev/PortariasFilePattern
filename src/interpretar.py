@@ -917,6 +917,9 @@ SIGLAS_POR_NOME = {
     "secretaria municipal da administracao e recurso humanos": "SARH",
     "secretaria municipal de adminnistracao e recursos humanos": "SARH",
     "secretaria municipal da adminnistracao e recursos humanos": "SARH",
+    # Cadastro.chave_nome remove "municipal", portanto inclua a forma
+    # normalizada do erro de grafia encontrado na Portaria 154-1996.
+    "secretaria da adminnistracao e recursos humanos": "SARH",
     "secretaria de educacao": "SEDUC", "secretaria municipal de educacao": "SEDUC",
     "secretaria da educacao": "SEDUC", "secretaria municipal da educacao": "SEDUC",
     "secretaria da eduacacaoe": "SEDUC",
