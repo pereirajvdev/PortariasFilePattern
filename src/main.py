@@ -621,7 +621,7 @@ def _as_text_list(value) -> List[str]:
 
 
 def build_new_filename(numero: int, ano: int, entry: dict, suffix: str) -> str:
-    parts: List[str] = [f"{numero}-{ano}"]
+    parts: List[str] = [f"Portaria nº {numero}-{ano}"]
     categoria = entry.get("categoria")
     categoria = clean_filename_part(categoria) if isinstance(categoria, str) else ""
     servidores = [n for n in (format_person_name(s) for s in _as_text_list(entry.get("servidor"))) if n]
