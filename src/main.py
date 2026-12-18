@@ -628,8 +628,10 @@ def build_new_filename(numero: int, ano: int, entry: dict, suffix: str) -> str:
     secretarias = [s for s in (clean_filename_part(s) for s in _as_text_list(entry.get("secretarias"))) if s]
     if categoria:
         parts.append(categoria)
-    if servidores:
-        parts.append(", ".join(servidores))
+    if len(servidores) > 1:
+        parts.append("Servidores")
+    elif servidores:
+        parts.append(servidores[0])
     if secretarias:
         parts.append(", ".join(secretarias))
     return " - ".join(parts).rstrip(" .") + suffix
