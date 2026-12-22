@@ -486,10 +486,11 @@ def process_folder(folder: Path, legacy: LegacyDocExtractor
             kept = seen[key]
             report.duplicates.append((portaria.chave, kept, path.name))
             print(f"[DUP]  {path.name}: chave {portaria.chave} já extraída de '{kept}'", flush=True)
-            output_key = f"{portaria.chave}-duplicada"
-            duplicate_index = 2
+            duplicate_index = 1
+            output_key = f"{portaria.chave}-({duplicate_index})"
+            duplicate_index += 1
             while output_key in entries:
-                output_key = f"{portaria.chave}-duplicada-{duplicate_index}"
+                output_key = f"{portaria.chave}-({duplicate_index})"
                 duplicate_index += 1
         else:
             seen[key] = path.name

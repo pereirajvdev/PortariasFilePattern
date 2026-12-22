@@ -11,7 +11,7 @@ O Excel é gerado na mesma pasta do JSON, com o mesmo nome (ex.: folder/Interpre
 Regras:
   - Para cada ano presente no JSON, gera uma linha por portaria de 1 até a maior
     portaria encontrada naquele ano (ex.: maior = 30 -> 1-2006 ... 30-2006).
-  - Chaves do tipo "123-2000-duplicado" viram uma linha logo abaixo da portaria 123-2000.
+  - Chaves do tipo "123-2000-(1)" viram uma linha logo abaixo da portaria 123-2000.
   - Cores da linha:
         verde    -> portaria existe, mas não há servidores
         amarelo  -> portaria duplicada (tem prioridade sobre o verde)
@@ -32,8 +32,8 @@ TEMPLATE_PADRAO = Path(
     r"C:\Users\Joao Castro\Documents\PortariasFilePattern\data\Portarias.xlsx"
 )
 
-# "123-2000"  ou  "123-2000-duplicado"  (aceita também -duplicado-2, -duplicada etc.)
-CHAVE_RE = re.compile(r"^\s*(\d+)-(\d{4})(?:-(duplicad[oa].*))?\s*$", re.IGNORECASE)
+# "123-2000" ou "123-2000-(1)" (sufixos numéricos entre parênteses)
+CHAVE_RE = re.compile(r"^\s*(\d+)-(\d{4})(?:-\((\d+)\))?\s*$")
 
 COR_VERDE = PatternFill("solid", start_color="C6EFCE", end_color="C6EFCE")
 COR_AMARELO = PatternFill("solid", start_color="FFFF99", end_color="FFFF99")
@@ -76,7 +76,7 @@ def carregar_portarias(caminho_json: Path):
             originais[(ano, numero)] = conteudo
 
     for lista in duplicadas.values():
-        lista.sort(key=lambda x: x[0])
+        lista.sort(key=lambda x: int(CHAVE_RE.match(x[0]).group(3)))
 
     return originais, duplicadas, ignoradas
 
