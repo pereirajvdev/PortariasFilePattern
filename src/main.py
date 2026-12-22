@@ -42,7 +42,7 @@ from typing import Dict, List, Optional, Tuple
 # --------------------------------------------------------------------------- #
 
 SUPPORTED_EXTENSIONS = {".doc", ".docx"}
-OUTPUT_FILENAME = "Resultado.JSON"
+OUTPUT_FILENAME = "Extraido.JSON"
 
 # O cabeçalho "PORTARIA Nº xxx/aaaa" é procurado apenas no início do texto,
 # para não confundir com referências a outras portarias no corpo do ato.

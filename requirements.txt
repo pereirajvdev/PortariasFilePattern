@@ -1,1 +1,3 @@
 openpyxl
+pypdfium2
+Pillow

@@ -1,0 +1,8 @@
+Tesseract OCR 5.5.0 portátil para Windows 64 bits.
+
+- tesseract.exe e DLLs: extraídos do instalador oficial
+  https://github.com/tesseract-ocr/tesseract/releases/download/5.5.0/tesseract-ocr-w64-setup-5.5.0.20241111.exe
+- tessdata/por.traineddata: https://github.com/tesseract-ocr/tessdata_best
+
+Licença do Tesseract e do modelo: Apache 2.0. As DLLs têm licenças próprias.
+Não remova nem separe os arquivos desta pasta.
